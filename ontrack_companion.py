@@ -750,6 +750,9 @@ def render_dashboard(units, tasks, out_path, current_units=None):
     def esc(s):
         return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
+    def qesc(s):
+        return esc(s).replace('"', "&quot;")
+
     def comment_thread_html(comments):
         if not comments:
             return '<p class="cmt-empty">No comments on this task yet.</p>'
@@ -781,7 +784,8 @@ def render_dashboard(units, tasks, out_path, current_units=None):
         fb_class = "fb-new" if n_new else ("fb-has" if n_comments else "fb-none")
         fb_label = ("%d new" % n_new) if n_new else (str(n_comments) if n_comments else "0")
         rows.append(
-            '<tr class="r %s" data-unit="%s" data-bucket="%s">'
+            '<tr class="r %s" data-unit="%s" data-bucket="%s" data-key="%s" '
+            'data-orig="%s" data-due="%s">'
             '<td class="u">%s</td>'
             '<td class="a">%s</td>'
             '<td class="n">%s</td>'
@@ -793,7 +797,9 @@ def render_dashboard(units, tasks, out_path, current_units=None):
             '</tr>'
             '<tr class="detail" id="%s" data-unit="%s" style="display:none">'
             '<td colspan="10"><div class="cmt-thread">%s</div></td></tr>'
-            % (b, t["unit_code"], b, t["unit_code"], t["abbr"], t["name"],
+            % (b, t["unit_code"], b, qesc("%s|%s|%s" % (t["unit_code"], t["abbr"], t["name"])),
+              t["status"], t["due_date"].isoformat() if t["due_date"] else "",
+              t["unit_code"], t["abbr"], t["name"],
               t["status"], status, start, due, days_badge(t, b),
               fb_class, did, fb_label, did, t["unit_code"], comment_thread_html(comments))
         )
@@ -825,7 +831,11 @@ def render_dashboard(units, tasks, out_path, current_units=None):
         action=counts["action"], overdue=counts["overdue"], soon=counts["soon"],
         upcoming=counts["upcoming"], review=counts["review"], done=counts["done"],
         filters_html=filters_html, rows="".join(rows),
-        total=len(tasks), n_units=len(units))
+        total=len(tasks), n_units=len(units),
+        status_json=json.dumps(STATUS_LABELS),
+        done_json=json.dumps(sorted(DONE_STATES)),
+        review_json=json.dumps(sorted(REVIEW_STATES)),
+        action_json=json.dumps(sorted(ACTION_STATES)))
 
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(html)
@@ -902,6 +912,11 @@ DASHBOARD_TEMPLATE = """<!DOCTYPE html>
   .pill.working_on_it {{ background:#fef3e2; color:#b45309; }}
   .pill.fix_and_resubmit,.pill.redo,.pill.discuss,.pill.demonstrate,.pill.need_help {{ background:#f1e9ff; color:#6d28d9; }}
   .pill.complete,.pill.ready_for_feedback,.pill.feedback_exceeded {{ background:#e7f6ee; color:#047857; }}
+  .pill.fail,.pill.time_exceeded,.pill.do_not_resubmit {{ background:#fde8e8; color:#b91c1c; }}
+  select.pill {{ border:0; font-size:11px; font-family:inherit; padding:4px 6px; cursor:pointer;
+    max-width:150px; }}
+  .pill.manual {{ outline:1.5px dashed var(--accent); outline-offset:1px; }}
+  .note {{ font-size:12px; color:var(--sub); margin:-6px 0 12px; }}
   .days {{ font-variant-numeric:tabular-nums; font-weight:600; font-size:13px; }}
   .days.over {{ color:var(--over); }}
   .days.today {{ color:var(--soon); }}
@@ -946,16 +961,18 @@ DASHBOARD_TEMPLATE = """<!DOCTYPE html>
   <div class="stale" id="stale"></div>
 
   <div class="stats">
-    <div class="stat action"><div class="num">{action}</div><div class="lbl">Needs action</div></div>
-    <div class="stat overdue"><div class="num">{overdue}</div><div class="lbl">Overdue</div></div>
-    <div class="stat soon"><div class="num">{soon}</div><div class="lbl">Due &le; 3 days</div></div>
-    <div class="stat upcoming"><div class="num">{upcoming}</div><div class="lbl">Upcoming</div></div>
-    <div class="stat done"><div class="num">{done}</div><div class="lbl">Done ({review} in review)</div></div>
+    <div class="stat action"><div class="num" id="n-action">{action}</div><div class="lbl">Needs action</div></div>
+    <div class="stat overdue"><div class="num" id="n-overdue">{overdue}</div><div class="lbl">Overdue</div></div>
+    <div class="stat soon"><div class="num" id="n-soon">{soon}</div><div class="lbl">Due &le; 3 days</div></div>
+    <div class="stat upcoming"><div class="num" id="n-upcoming">{upcoming}</div><div class="lbl">Upcoming</div></div>
+    <div class="stat done"><div class="num" id="n-done">{done}</div><div class="lbl">Done (<span id="n-review">{review}</span> in review)</div></div>
   </div>
 
   <div class="filters">
     {filters_html}
   </div>
+  <div class="note">Tap a status to set it by hand (dashed outline = your override).
+    Saved on this device only; reminder emails still follow OnTrack.</div>
 
   <div class="tablecard">
     <table>
@@ -1016,6 +1033,73 @@ DASHBOARD_TEMPLATE = """<!DOCTYPE html>
   // Apply whichever chip is active by default on load (may be "Current" or "All").
   var initialChip = document.querySelector('.chip.active');
   if (initialChip) applyFilter(initialChip.getAttribute('data-filter'));
+
+  // ---- Manual status overrides (stored in this browser only) ----
+  var STATUS = {status_json};
+  var DONE = {done_json}, REVIEW = {review_json}, ACTION = {action_json};
+  var LS = 'ontrack_overrides_v1';
+  var ovs = {{}};
+  try {{ ovs = JSON.parse(localStorage.getItem(LS) || '{{}}') || {{}}; }} catch (e) {{ ovs = {{}}; }}
+  function saveOvs() {{ try {{ localStorage.setItem(LS, JSON.stringify(ovs)); }} catch (e) {{}} }}
+  var todayStr = new Date().toLocaleDateString('en-CA', {{timeZone: 'Australia/Melbourne'}});
+  function dayDiff(a, b) {{ return Math.round((Date.parse(a) - Date.parse(b)) / 864e5); }}
+  function bucketOf(st, due) {{
+    if (ACTION.indexOf(st) > -1) return 'action';
+    if (DONE.indexOf(st) > -1) return 'done';
+    if (REVIEW.indexOf(st) > -1) return 'review';
+    if (due) {{
+      var n = dayDiff(due, todayStr);
+      if (n < 0) return 'overdue';
+      if (n <= 3) return 'soon';
+    }}
+    return 'upcoming';
+  }}
+  function badgeHtml(b, due) {{
+    if (b === 'done' || b === 'review') return '<span class="days none">\u2713</span>';
+    if (!due) return '<span class="days none">\u2014</span>';
+    var n = dayDiff(due, todayStr);
+    if (n < 0) return '<span class="days over">' + (-n) + 'd late</span>';
+    if (n === 0) return '<span class="days today">today</span>';
+    return '<span class="days">' + n + 'd</span>';
+  }}
+  function recount() {{
+    var c = {{action:0, overdue:0, soon:0, upcoming:0, review:0, done:0}};
+    document.querySelectorAll('#tb tr.r').forEach(function(r){{ c[r.getAttribute('data-bucket')]++; }});
+    for (var k in c) {{ var el = document.getElementById('n-' + k); if (el) el.textContent = c[k]; }}
+  }}
+  function refreshRow(tr) {{
+    var key = tr.getAttribute('data-key'), orig = tr.getAttribute('data-orig');
+    var due = tr.getAttribute('data-due');
+    var ov = ovs[key];
+    // If OnTrack's real status has changed since the override was set, trust OnTrack.
+    if (ov && ov.orig !== orig) {{ delete ovs[key]; saveOvs(); ov = null; }}
+    var st = ov ? ov.s : orig;
+    var sel = tr.querySelector('select');
+    sel.value = st;
+    sel.className = 'pill ' + st + (ov ? ' manual' : '');
+    var b = bucketOf(st, due);
+    tr.className = 'r ' + b;
+    tr.setAttribute('data-bucket', b);
+    tr.querySelector('.db').innerHTML = badgeHtml(b, due);
+  }}
+  document.querySelectorAll('#tb tr.r').forEach(function(tr){{
+    var td = tr.querySelector('.st');
+    var sel = document.createElement('select');
+    for (var k in STATUS) {{
+      var o = document.createElement('option'); o.value = k; o.textContent = STATUS[k]; sel.appendChild(o);
+    }}
+    var reset = document.createElement('option');
+    reset.value = '__auto__'; reset.textContent = '\u21ba Back to OnTrack'; sel.appendChild(reset);
+    td.innerHTML = ''; td.appendChild(sel);
+    sel.addEventListener('change', function(){{
+      var key = tr.getAttribute('data-key'), orig = tr.getAttribute('data-orig');
+      if (sel.value === '__auto__' || sel.value === orig) delete ovs[key];
+      else ovs[key] = {{s: sel.value, orig: orig}};
+      saveOvs(); refreshRow(tr); recount();
+    }});
+    refreshRow(tr);
+  }});
+  recount();
 
   document.querySelectorAll('.fbbtn').forEach(function(b){{
     b.addEventListener('click', function(){{
