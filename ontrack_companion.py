@@ -1169,15 +1169,8 @@ DASHBOARD_TEMPLATE = """<!DOCTYPE html>
 
   // ---- Target grade (per unit): decides which tasks count ----
   var GRADES = {grades_json}, UNIT_TARGET = {targets_json}, UNIT_ORDER = {order_json};
-  var LSG = 'ontrack_targets_v1', tov = {{}};
-  try {{ tov = JSON.parse(localStorage.getItem(LSG) || '{{}}') || {{}}; }} catch (e) {{ tov = {{}}; }}
-  function saveTov() {{ try {{ localStorage.setItem(LSG, JSON.stringify(tov)); }} catch (e) {{}} }}
   function origOf(code) {{ var v = UNIT_TARGET[code]; return (v === null || v === undefined) ? '' : String(v); }}
-  function targetOf(code) {{
-    var o = tov[code];
-    if (o && o.orig !== origOf(code)) {{ delete tov[code]; saveTov(); o = null; }}
-    return o ? o.g : origOf(code);
-  }}
+  function targetOf(code) {{ return origOf(code); }}   // always straight from OnTrack
   function applyTargets() {{
     document.querySelectorAll('#tb tr.r').forEach(function(r){{
       var g = r.getAttribute('data-grade'), t = targetOf(r.getAttribute('data-unit'));
@@ -1188,30 +1181,25 @@ DASHBOARD_TEMPLATE = """<!DOCTYPE html>
   }}
   function renderTargets() {{
     var box = document.getElementById('targets');
-    var units = (curFilter === 'all') ? UNIT_ORDER : curFilter.split(',');
+    var units = ((curFilter === 'all') ? UNIT_ORDER : curFilter.split(',')).filter(function(c){{ return origOf(c) !== ''; }});
     box.innerHTML = '';
+    if (!units.length) {{ box.style.display = 'none'; return; }}
+    box.style.display = 'flex';
     var lead = document.createElement('span'); lead.textContent = 'Target grade:'; box.appendChild(lead);
     units.forEach(function(code){{
-      var lab = document.createElement('label'); lab.appendChild(document.createTextNode(code));
-      var sel = document.createElement('select');
-      var all = document.createElement('option'); all.value = ''; all.textContent = 'All tasks'; sel.appendChild(all);
-      for (var k in GRADES) {{
-        var o = document.createElement('option'); o.value = k; o.textContent = GRADES[k]; sel.appendChild(o);
-      }}
-      sel.value = targetOf(code);
-      if (tov[code]) sel.className = 'manual';
-      sel.addEventListener('change', function(){{
-        if (sel.value === origOf(code)) delete tov[code];
-        else tov[code] = {{g: sel.value, orig: origOf(code)}};
-        saveTov(); applyTargets();
-      }});
-      lab.appendChild(sel); box.appendChild(lab);
+      var tag = document.createElement('span');
+      tag.className = 'pill';
+      tag.textContent = code + ' \u00b7 ' + GRADES[origOf(code)];
+      box.appendChild(tag);
     }});
-    var cl = document.createElement('label');
-    var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = showOff;
-    cb.addEventListener('change', function(){{ showOff = cb.checked; applyFilter(); }});
-    cl.appendChild(cb); cl.appendChild(document.createTextNode('show tasks above target'));
-    box.appendChild(cl);
+    var hasOff = document.querySelector('#tb tr.r[data-off="1"]');
+    if (hasOff) {{
+      var cl = document.createElement('label');
+      var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = showOff;
+      cb.addEventListener('change', function(){{ showOff = cb.checked; applyFilter(); }});
+      cl.appendChild(cb); cl.appendChild(document.createTextNode('show tasks above target'));
+      box.appendChild(cl);
+    }}
   }}
   applyTargets();
 
@@ -1361,7 +1349,7 @@ def load_manual_tasks(cfg):
         if not isinstance(u, dict) or not u.get("code"):
             continue
         units.append({"code": u["code"], "name": u.get("name", ""),
-                      "target_grade": grade_int(u.get("target_grade"))})
+                      "target_grade": None})  # manual units: no target grade
 
     tasks = []
     valid_statuses = set(STATUS_LABELS.keys())
