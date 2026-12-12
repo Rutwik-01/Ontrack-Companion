@@ -119,7 +119,7 @@
 <body><div class="wrap">
   <header>
     <h1>My OnTrack <span>&middot; 7 units &middot; 121 tasks</span></h1>
-    <div class="updated">updated Sat 12 Dec 2026, 4:07 PM AEST/AEDT</div>
+    <div class="updated">updated Sat 12 Dec 2026, 4:20 PM AEST/AEDT</div>
   </header>
 
   <div class="stale" id="stale"></div>
@@ -156,7 +156,7 @@
   // delay), anything past ~1 hour means something's actually worth checking -
   // could be an expired token, or the scheduled trigger not firing yet.
   (function(){
-    var built = 1797052023 * 1000;
+    var built = 1797052833 * 1000;
     var ageH = (Date.now() - built) / 3600000;
     if (ageH > 1) {
       var el = document.getElementById('stale');
@@ -276,15 +276,8 @@
 
   // ---- Target grade (per unit): decides which tasks count ----
   var GRADES = {"0": "Pass", "1": "Credit", "2": "Distinction", "3": "HD"}, UNIT_TARGET = {"SIT738": 3, "SIT719": 3, "SIT704": 3, "SIT735": null, "SIT716": 3, "SIT736": 3, "SIT753": 3}, UNIT_ORDER = ["SIT738", "SIT719", "SIT704", "SIT735", "SIT716", "SIT736", "SIT753"];
-  var LSG = 'ontrack_targets_v1', tov = {};
-  try { tov = JSON.parse(localStorage.getItem(LSG) || '{}') || {}; } catch (e) { tov = {}; }
-  function saveTov() { try { localStorage.setItem(LSG, JSON.stringify(tov)); } catch (e) {} }
   function origOf(code) { var v = UNIT_TARGET[code]; return (v === null || v === undefined) ? '' : String(v); }
-  function targetOf(code) {
-    var o = tov[code];
-    if (o && o.orig !== origOf(code)) { delete tov[code]; saveTov(); o = null; }
-    return o ? o.g : origOf(code);
-  }
+  function targetOf(code) { return origOf(code); }   // always straight from OnTrack
   function applyTargets() {
     document.querySelectorAll('#tb tr.r').forEach(function(r){
       var g = r.getAttribute('data-grade'), t = targetOf(r.getAttribute('data-unit'));
@@ -295,30 +288,25 @@
   }
   function renderTargets() {
     var box = document.getElementById('targets');
-    var units = (curFilter === 'all') ? UNIT_ORDER : curFilter.split(',');
+    var units = ((curFilter === 'all') ? UNIT_ORDER : curFilter.split(',')).filter(function(c){ return origOf(c) !== ''; });
     box.innerHTML = '';
+    if (!units.length) { box.style.display = 'none'; return; }
+    box.style.display = 'flex';
     var lead = document.createElement('span'); lead.textContent = 'Target grade:'; box.appendChild(lead);
     units.forEach(function(code){
-      var lab = document.createElement('label'); lab.appendChild(document.createTextNode(code));
-      var sel = document.createElement('select');
-      var all = document.createElement('option'); all.value = ''; all.textContent = 'All tasks'; sel.appendChild(all);
-      for (var k in GRADES) {
-        var o = document.createElement('option'); o.value = k; o.textContent = GRADES[k]; sel.appendChild(o);
-      }
-      sel.value = targetOf(code);
-      if (tov[code]) sel.className = 'manual';
-      sel.addEventListener('change', function(){
-        if (sel.value === origOf(code)) delete tov[code];
-        else tov[code] = {g: sel.value, orig: origOf(code)};
-        saveTov(); applyTargets();
-      });
-      lab.appendChild(sel); box.appendChild(lab);
+      var tag = document.createElement('span');
+      tag.className = 'pill';
+      tag.textContent = code + ' · ' + GRADES[origOf(code)];
+      box.appendChild(tag);
     });
-    var cl = document.createElement('label');
-    var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = showOff;
-    cb.addEventListener('change', function(){ showOff = cb.checked; applyFilter(); });
-    cl.appendChild(cb); cl.appendChild(document.createTextNode('show tasks above target'));
-    box.appendChild(cl);
+    var hasOff = document.querySelector('#tb tr.r[data-off="1"]');
+    if (hasOff) {
+      var cl = document.createElement('label');
+      var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = showOff;
+      cb.addEventListener('change', function(){ showOff = cb.checked; applyFilter(); });
+      cl.appendChild(cb); cl.appendChild(document.createTextNode('show tasks above target'));
+      box.appendChild(cl);
+    }
   }
   applyTargets();
 
