@@ -428,6 +428,36 @@ def normalize_comments(raw):
     return out
 
 
+GRADE_LABELS = {0: "Pass", 1: "Credit", 2: "Distinction", 3: "HD"}
+
+
+def grade_int(v):
+    """Normalise a grade (0-3, or a name like 'HD') to an int, else None.
+    None means 'unknown' and never hides anything."""
+    if v is None or v == "":
+        return None
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return int(v) if 0 <= int(v) <= 3 else None
+    key = str(v).strip().lower()
+    names = {"pass": 0, "p": 0, "credit": 1, "c": 1, "distinction": 2, "d": 2,
+             "high distinction": 3, "hd": 3, "high_distinction": 3}
+    if key in names:
+        return names[key]
+    try:
+        return grade_int(int(key))
+    except ValueError:
+        return None
+
+
+def is_off_target(task, target_map):
+    """True if the task only counts for a higher grade than the unit's target."""
+    g = grade_int(task.get("grade"))
+    tgt = grade_int(target_map.get(task["unit_code"]))
+    return g is not None and tgt is not None and g > tgt
+
+
 def collect_tasks(api, verbose=False, fetch_comments=True):
     """Return (units, tasks) as normalized dicts ready for display/reminders."""
     projects = api.projects()
@@ -443,9 +473,10 @@ def collect_tasks(api, verbose=False, fetch_comments=True):
         unit_id = p.get("unit_id") or unit.get("id")
         unit_code = unit.get("code", "?")
         unit_name = unit.get("name", "")
-        target_grade = p.get("target_grade")
-        units.append({"code": unit_code, "name": unit_name,
-                      "target_grade": target_grade})
+        target_grade = grade_int(p.get("target_grade"))
+        unit_rec = {"code": unit_code, "name": unit_name,
+                    "target_grade": target_grade}
+        units.append(unit_rec)
         if verbose:
             print("  unit %-12s %s" % (unit_code, unit_name))
 
@@ -456,6 +487,9 @@ def collect_tasks(api, verbose=False, fetch_comments=True):
 
         # Full project carries the student's tasks with target dates + status.
         full = api.project(p["id"])
+        full_tg = grade_int(full.get("target_grade")) if isinstance(full, dict) else None
+        if full_tg is not None:
+            unit_rec["target_grade"] = full_tg
         seen_def_ids = set()
         for t in full.get("tasks", []):
             def_id = t.get("task_definition_id")
@@ -478,6 +512,7 @@ def collect_tasks(api, verbose=False, fetch_comments=True):
                 "due_date": parse_date(t.get("target_due_date") or t.get("due_date")
                                        or td.get("target_date")),
                 "weight": td.get("weighting"),
+                "grade": grade_int(td.get("target_grade")),
                 "comments": comments,
             })
 
@@ -497,6 +532,7 @@ def collect_tasks(api, verbose=False, fetch_comments=True):
                 "start_date": parse_date(td.get("start_date")),
                 "due_date": parse_date(td.get("target_date")),
                 "weight": td.get("weighting"),
+                "grade": grade_int(td.get("target_grade")),
                 "comments": [],
             })
 
@@ -710,13 +746,19 @@ def render_digest_email(digest, notice=None):
 def render_dashboard(units, tasks, out_path, current_units=None):
     today = melbourne_today()
 
+    target_map = {u["code"]: u.get("target_grade") for u in units}
+
     def bucket(t):
-        if t["status"] in ACTION_STATES:
-            return "action"
         if t["status"] in DONE_STATES:
             return "done"
         if t["status"] in REVIEW_STATES:
             return "review"
+        # Past its due date and not "not started": nothing left to chase, so it
+        # fades out (a manual override on the page can bring it back).
+        if t["due_date"] and t["due_date"] < today and t["status"] != "not_started":
+            return "closed"
+        if t["status"] in ACTION_STATES:
+            return "action"
         if t["due_date"] and t["due_date"] < today:
             return "overdue"
         if t["due_date"] and t["due_date"] <= today + timedelta(days=3):
@@ -725,7 +767,7 @@ def render_dashboard(units, tasks, out_path, current_units=None):
 
     # Action first (needs you), then overdue, due-soon, upcoming, review, done.
     order = {"action": 0, "overdue": 1, "soon": 2, "upcoming": 3,
-             "review": 4, "done": 5}
+             "review": 4, "closed": 5, "done": 5}
     tasks_sorted = sorted(
         tasks,
         key=lambda t: (order[bucket(t)], t["due_date"] or date.max, t["unit_code"]))
@@ -733,7 +775,9 @@ def render_dashboard(units, tasks, out_path, current_units=None):
     counts = {"action": 0, "overdue": 0, "soon": 0, "upcoming": 0,
               "review": 0, "done": 0}
     for t in tasks:
-        counts[bucket(t)] += 1
+        if is_off_target(t, target_map):
+            continue
+        counts["done" if bucket(t) == "closed" else bucket(t)] += 1
 
     def days_badge(t, b):
         if b in ("done", "review"):
@@ -785,7 +829,7 @@ def render_dashboard(units, tasks, out_path, current_units=None):
         fb_label = ("%d new" % n_new) if n_new else (str(n_comments) if n_comments else "0")
         rows.append(
             '<tr class="r %s" data-unit="%s" data-bucket="%s" data-key="%s" '
-            'data-orig="%s" data-due="%s">'
+            'data-orig="%s" data-due="%s" data-grade="%s" data-off="%s">'
             '<td class="u">%s</td>'
             '<td class="a">%s</td>'
             '<td class="n">%s</td>'
@@ -799,6 +843,8 @@ def render_dashboard(units, tasks, out_path, current_units=None):
             '<td colspan="10"><div class="cmt-thread">%s</div></td></tr>'
             % (b, t["unit_code"], b, qesc("%s|%s|%s" % (t["unit_code"], t["abbr"], t["name"])),
               t["status"], t["due_date"].isoformat() if t["due_date"] else "",
+              "" if grade_int(t.get("grade")) is None else grade_int(t.get("grade")),
+              "1" if is_off_target(t, target_map) else "0",
               t["unit_code"], t["abbr"], t["name"],
               t["status"], status, start, due, days_badge(t, b),
               fb_class, did, fb_label, did, t["unit_code"], comment_thread_html(comments))
@@ -835,7 +881,10 @@ def render_dashboard(units, tasks, out_path, current_units=None):
         status_json=json.dumps(STATUS_LABELS),
         done_json=json.dumps(sorted(DONE_STATES)),
         review_json=json.dumps(sorted(REVIEW_STATES)),
-        action_json=json.dumps(sorted(ACTION_STATES)))
+        action_json=json.dumps(sorted(ACTION_STATES)),
+        grades_json=json.dumps(GRADE_LABELS),
+        targets_json=json.dumps({c: target_map.get(c) for c in ordered_codes}),
+        order_json=json.dumps(ordered_codes))
 
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(html)
@@ -916,6 +965,14 @@ DASHBOARD_TEMPLATE = """<!DOCTYPE html>
   select.pill {{ border:0; font-size:11px; font-family:inherit; padding:4px 6px; cursor:pointer;
     max-width:150px; }}
   .pill.manual {{ outline:1.5px dashed var(--accent); outline-offset:1px; }}
+  .r.closed {{ opacity:.5; }}
+  tr.r[data-off="1"] {{ opacity:.35; }}
+  .targets {{ display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px;
+    font-size:12px; color:var(--sub); margin:-4px 0 12px; }}
+  .targets label {{ display:inline-flex; align-items:center; gap:5px; }}
+  .targets select {{ font-size:12px; padding:3px 4px; border:1px solid var(--line);
+    border-radius:6px; background:var(--card); color:var(--ink); }}
+  .targets select.manual {{ outline:1.5px dashed var(--accent); }}
   .note {{ font-size:12px; color:var(--sub); margin:-6px 0 12px; }}
   .days {{ font-variant-numeric:tabular-nums; font-weight:600; font-size:13px; }}
   .days.over {{ color:var(--over); }}
@@ -965,12 +1022,13 @@ DASHBOARD_TEMPLATE = """<!DOCTYPE html>
     <div class="stat overdue"><div class="num" id="n-overdue">{overdue}</div><div class="lbl">Overdue</div></div>
     <div class="stat soon"><div class="num" id="n-soon">{soon}</div><div class="lbl">Due &le; 3 days</div></div>
     <div class="stat upcoming"><div class="num" id="n-upcoming">{upcoming}</div><div class="lbl">Upcoming</div></div>
-    <div class="stat done"><div class="num" id="n-done">{done}</div><div class="lbl">Done (<span id="n-review">{review}</span> in review)</div></div>
+    <div class="stat done"><div class="num" id="n-done">{done}</div><div class="lbl">Done/closed (<span id="n-review">{review}</span> in review)</div></div>
   </div>
 
   <div class="filters">
     {filters_html}
   </div>
+  <div class="targets" id="targets"></div>
   <div class="note">Tap a status to set it by hand (dashed outline = your override).
     Saved on this device only; reminder emails still follow OnTrack.</div>
 
@@ -1007,19 +1065,21 @@ DASHBOARD_TEMPLATE = """<!DOCTYPE html>
   var chips = document.querySelectorAll('.chip');
   var rows = document.querySelectorAll('#tb tr');
 
+  var curFilter = 'all', showOff = false;
   function applyFilter(f) {{
-    var units = (f === 'all') ? null : f.split(',');
+    if (f) curFilter = f;
+    var units = (curFilter === 'all') ? null : curFilter.split(',');
     var shown = 0;
-    rows.forEach(function(r){{
+    document.querySelectorAll('#tb tr.r').forEach(function(r){{
       var ok = !units || units.indexOf(r.getAttribute('data-unit')) !== -1;
-      if (r.classList.contains('detail')) {{
-        r.style.display = (ok && r.classList.contains('open')) ? 'table-row' : 'none';
-      }} else {{
-        r.style.display = ok ? '' : 'none';
-        if (ok) shown++;
-      }}
+      if (r.getAttribute('data-off') === '1' && !showOff) ok = false;
+      var d = r.nextElementSibling;
+      r.style.display = ok ? '' : 'none';
+      if (d) d.style.display = (ok && d.classList.contains('open')) ? 'table-row' : 'none';
+      if (ok) shown++;
     }});
     document.getElementById('empty').style.display = shown ? 'none' : 'block';
+    renderTargets();
   }}
 
   chips.forEach(function(c){{
@@ -1032,7 +1092,7 @@ DASHBOARD_TEMPLATE = """<!DOCTYPE html>
 
   // Apply whichever chip is active by default on load (may be "Current" or "All").
   var initialChip = document.querySelector('.chip.active');
-  if (initialChip) applyFilter(initialChip.getAttribute('data-filter'));
+  if (initialChip) curFilter = initialChip.getAttribute('data-filter');  // applied after targets load below
 
   // ---- Manual status overrides (stored in this browser only) ----
   var STATUS = {status_json};
@@ -1043,10 +1103,12 @@ DASHBOARD_TEMPLATE = """<!DOCTYPE html>
   function saveOvs() {{ try {{ localStorage.setItem(LS, JSON.stringify(ovs)); }} catch (e) {{}} }}
   var todayStr = new Date().toLocaleDateString('en-CA', {{timeZone: 'Australia/Melbourne'}});
   function dayDiff(a, b) {{ return Math.round((Date.parse(a) - Date.parse(b)) / 864e5); }}
-  function bucketOf(st, due) {{
-    if (ACTION.indexOf(st) > -1) return 'action';
+  function bucketOf(st, due, manual) {{
     if (DONE.indexOf(st) > -1) return 'done';
     if (REVIEW.indexOf(st) > -1) return 'review';
+    // Expired and not "not started": fade out, unless you set the status by hand.
+    if (!manual && due && st !== 'not_started' && dayDiff(due, todayStr) < 0) return 'closed';
+    if (ACTION.indexOf(st) > -1) return 'action';
     if (due) {{
       var n = dayDiff(due, todayStr);
       if (n < 0) return 'overdue';
@@ -1063,8 +1125,12 @@ DASHBOARD_TEMPLATE = """<!DOCTYPE html>
     return '<span class="days">' + n + 'd</span>';
   }}
   function recount() {{
-    var c = {{action:0, overdue:0, soon:0, upcoming:0, review:0, done:0}};
-    document.querySelectorAll('#tb tr.r').forEach(function(r){{ c[r.getAttribute('data-bucket')]++; }});
+    var c = {{action:0, overdue:0, soon:0, upcoming:0, review:0, done:0, closed:0}};
+    document.querySelectorAll('#tb tr.r').forEach(function(r){{
+      if (r.getAttribute('data-off') === '1') return;
+      c[r.getAttribute('data-bucket')]++;
+    }});
+    c.done += c.closed;
     for (var k in c) {{ var el = document.getElementById('n-' + k); if (el) el.textContent = c[k]; }}
   }}
   function refreshRow(tr) {{
@@ -1077,7 +1143,7 @@ DASHBOARD_TEMPLATE = """<!DOCTYPE html>
     var sel = tr.querySelector('select');
     sel.value = st;
     sel.className = 'pill ' + st + (ov ? ' manual' : '');
-    var b = bucketOf(st, due);
+    var b = bucketOf(st, due, !!ov);
     tr.className = 'r ' + b;
     tr.setAttribute('data-bucket', b);
     tr.querySelector('.db').innerHTML = badgeHtml(b, due);
@@ -1100,6 +1166,54 @@ DASHBOARD_TEMPLATE = """<!DOCTYPE html>
     refreshRow(tr);
   }});
   recount();
+
+  // ---- Target grade (per unit): decides which tasks count ----
+  var GRADES = {grades_json}, UNIT_TARGET = {targets_json}, UNIT_ORDER = {order_json};
+  var LSG = 'ontrack_targets_v1', tov = {{}};
+  try {{ tov = JSON.parse(localStorage.getItem(LSG) || '{{}}') || {{}}; }} catch (e) {{ tov = {{}}; }}
+  function saveTov() {{ try {{ localStorage.setItem(LSG, JSON.stringify(tov)); }} catch (e) {{}} }}
+  function origOf(code) {{ var v = UNIT_TARGET[code]; return (v === null || v === undefined) ? '' : String(v); }}
+  function targetOf(code) {{
+    var o = tov[code];
+    if (o && o.orig !== origOf(code)) {{ delete tov[code]; saveTov(); o = null; }}
+    return o ? o.g : origOf(code);
+  }}
+  function applyTargets() {{
+    document.querySelectorAll('#tb tr.r').forEach(function(r){{
+      var g = r.getAttribute('data-grade'), t = targetOf(r.getAttribute('data-unit'));
+      r.setAttribute('data-off', (g !== '' && t !== '' && Number(g) > Number(t)) ? '1' : '0');
+    }});
+    recount();
+    applyFilter();
+  }}
+  function renderTargets() {{
+    var box = document.getElementById('targets');
+    var units = (curFilter === 'all') ? UNIT_ORDER : curFilter.split(',');
+    box.innerHTML = '';
+    var lead = document.createElement('span'); lead.textContent = 'Target grade:'; box.appendChild(lead);
+    units.forEach(function(code){{
+      var lab = document.createElement('label'); lab.appendChild(document.createTextNode(code));
+      var sel = document.createElement('select');
+      var all = document.createElement('option'); all.value = ''; all.textContent = 'All tasks'; sel.appendChild(all);
+      for (var k in GRADES) {{
+        var o = document.createElement('option'); o.value = k; o.textContent = GRADES[k]; sel.appendChild(o);
+      }}
+      sel.value = targetOf(code);
+      if (tov[code]) sel.className = 'manual';
+      sel.addEventListener('change', function(){{
+        if (sel.value === origOf(code)) delete tov[code];
+        else tov[code] = {{g: sel.value, orig: origOf(code)}};
+        saveTov(); applyTargets();
+      }});
+      lab.appendChild(sel); box.appendChild(lab);
+    }});
+    var cl = document.createElement('label');
+    var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = showOff;
+    cb.addEventListener('change', function(){{ showOff = cb.checked; applyFilter(); }});
+    cl.appendChild(cb); cl.appendChild(document.createTextNode('show tasks above target'));
+    box.appendChild(cl);
+  }}
+  applyTargets();
 
   document.querySelectorAll('.fbbtn').forEach(function(b){{
     b.addEventListener('click', function(){{
@@ -1247,7 +1361,7 @@ def load_manual_tasks(cfg):
         if not isinstance(u, dict) or not u.get("code"):
             continue
         units.append({"code": u["code"], "name": u.get("name", ""),
-                      "target_grade": u.get("target_grade")})
+                      "target_grade": grade_int(u.get("target_grade"))})
 
     tasks = []
     valid_statuses = set(STATUS_LABELS.keys())
@@ -1268,6 +1382,7 @@ def load_manual_tasks(cfg):
             "start_date": parse_date(t.get("start_date")),
             "due_date": parse_date(t.get("due_date")),
             "weight": t.get("weight"),
+            "grade": grade_int(t.get("grade")),
             "comments": [],  # manual tasks have no OnTrack marker feedback
         })
 
@@ -1495,6 +1610,7 @@ def cmd_remind(cfg, units=None, tasks=None):
 
     state = load_remote_state(cfg)
     today = melbourne_today()
+    target_map = {u["code"]: u.get("target_grade") for u in units}
     due_pings = []       # (task, days_left)
     feedback_pings = []  # (task, comment)
 
@@ -1504,7 +1620,7 @@ def cmd_remind(cfg, units=None, tasks=None):
 
         # Due-soon ping: only for not-yet-submitted work, only exactly at the
         # configured offsets, only once per task per offset - ever.
-        if not settled and t["due_date"]:
+        if not settled and t["due_date"] and not is_off_target(t, target_map):
             days_left = (t["due_date"] - today).days
             if days_left in offsets:
                 already = state["due_sent"].setdefault(task_key, [])
