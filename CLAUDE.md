@@ -3,15 +3,16 @@
 Personal companion for Deakin OnTrack (Doubtfire). Builds a static dashboard and sends precise reminder emails. Runs fully in the cloud on GitHub. Owner: Rutwik.
 
 ## Architecture
-- `ontrack_companion.py`: single script. `python3 ontrack_companion.py all` fetches data, writes `index.html`, sends reminders.
+- `ontrack_companion.py`: single script. `python3 ontrack_companion.py all` fetches data, writes `index.html`, sends reminders. Other commands: `test`, `dump [UNIT]`, `settoken <token>`, `dashboard`, `remind`.
 - `.github/workflows/ontrack.yml`: runs `all` on `schedule: */30 * * * *` and `workflow_dispatch`. GitHub often delays schedules to 60-90+ min; this is a platform limit.
 - GitHub Pages serves `index.html` from `main`. The repo MUST stay public (free Pages, free Actions minutes).
 - `config.ini`: safe to be public. Secrets stay blank here and come from repo Secrets as env vars: `ONTRACK_USERNAME`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_TO`, `GIST_ID` (plus auto `GITHUB_TOKEN`). Never commit real secrets.
-- `reminder_state.json`: dedup state committed by the workflow (runners are ephemeral). Do not hand-edit unless resetting reminders.
+- The workflow has no git step: the script itself commits `index.html` and `reminder_state.json` via the GitHub Contents API using `GITHUB_TOKEN` (hence `contents: write`).
+- `reminder_state.json`: dedup state (runners are ephemeral). Saved only after a reminder email sends successfully. Do not hand-edit unless resetting reminders.
 - `manual_tasks.json`: hand-entered units/tasks not on OnTrack (currently SIT735). Filename must be exactly lowercase `manual_tasks.json`. Fails safe on bad JSON. Manual units never show target grades.
 
 ## OnTrack API (read-only)
-- Base `https://ontrack.deakin.edu.au/api`. Auth needs BOTH `Auth-Token` and `Username` headers. Expired token returns HTTP 419 (also treat 401/403 as auth failure).
+- Base `https://ontrack.deakin.edu.au/api`. Auth needs BOTH `Auth-Token` and `Username` headers. If the header call gets 401/403/419, the client retries once with `?auth_token=&username=` query params. Expired token returns HTTP 419 (also treat 401/403 as auth failure).
 - Only GET requests. Never add POST/PUT/DELETE against OnTrack. Tasks are important to the owner.
 
 ## Token refresh flow
@@ -21,8 +22,8 @@ Personal companion for Deakin OnTrack (Doubtfire). Builds a static dashboard and
 - If dispatch returns 422 "disabled workflow", re-enable the workflow in the Actions tab (GitHub disables after 60 days inactivity).
 
 ## Reminder rules (keep exactly)
-- Due-date emails only: 48h and 24h before due (`due_reminder_offsets_days = 2,1`), once per task per offset, only if not submitted/done/in review. Skip tasks above the unit's target grade.
-- Email on new marker comments, deduped by comment id.
+- Due-date emails only: when the due date is exactly 2 or 1 calendar days away by Melbourne date (`due_reminder_offsets_days = 2,1`; due dates have no time). If no run happens on that day, that reminder is skipped. Sent once per task per offset, only if not submitted/done/in review. Skip tasks above the unit's target grade.
+- Email on new marker comments (only those OnTrack flags `is_new`), deduped by comment id.
 - No auth-expiry alert emails (`send_auth_alert_email = false`), no start-date/overdue/digest emails.
 
 ## Dashboard behaviour
@@ -35,4 +36,4 @@ Personal companion for Deakin OnTrack (Doubtfire). Builds a static dashboard and
 ## Working here
 - Test dashboard changes with a sample render plus Playwright before pushing. Template is `DASHBOARD_TEMPLATE` (Python `.format`, so CSS/JS braces are doubled `{{ }}`).
 - Avoid editing the workflow file needlessly: edits can reset GitHub's schedule registration.
-- Owner prefers brief, direct replies and minimal docs. No em dashes in text.
+- Owner prefers brief, direct replies and minimal docs. No em dashes in text, code strings or emails.

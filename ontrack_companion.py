@@ -645,7 +645,7 @@ def render_digest_email(digest, notice=None):
 
     def feedback_body(c):
         if c["type"] != "text":
-            return "[%s attachment \u2014 open OnTrack to view]" % c["type"]
+            return "[%s attachment - open OnTrack to view]" % c["type"]
         return "\u201c%s\u201d" % excerpt(c["text"])
 
     def feedback_text():
@@ -654,7 +654,7 @@ def render_digest_email(digest, notice=None):
         lines = []
         for t in new_feedback:
             c = t["latest_comment"]
-            lines.append("  - [%s] %s %s \u2014 %s (%s): %s" % (
+            lines.append("  - [%s] %s %s - %s (%s): %s" % (
                 t["unit_code"], t["abbr"], t["name"], c["author"],
                 c["when_display"], feedback_body(c)))
         return "\n".join(lines)
@@ -783,7 +783,7 @@ def render_dashboard(units, tasks, out_path, current_units=None):
         if b in ("done", "review"):
             return '<span class="days none">\u2713</span>'
         if not t["due_date"]:
-            return '<span class="days none">—</span>'
+            return '<span class="days none">-</span>'
         n = (t["due_date"] - today).days
         if n < 0:
             return '<span class="days over">%dd late</span>' % -n
@@ -805,7 +805,7 @@ def render_dashboard(units, tasks, out_path, current_units=None):
             if c["type"] == "text":
                 body = '<div class="cmt-body">%s</div>' % esc(c["text"]).replace("\n", "<br>")
             else:
-                body = '<div class="cmt-body cmt-attach">[%s attachment \u2014 open OnTrack to view]</div>' % esc(c["type"])
+                body = '<div class="cmt-body cmt-attach">[%s attachment - open OnTrack to view]</div>' % esc(c["type"])
             new_flag = ' <span class="cmt-new">new</span>' if c["is_new"] else ""
             out.append(
                 '<div class="cmt">'
@@ -818,8 +818,8 @@ def render_dashboard(units, tasks, out_path, current_units=None):
     rows = []
     for idx, t in enumerate(tasks_sorted):
         b = bucket(t)
-        due = t["due_date"].strftime("%a %d %b") if t["due_date"] else "—"
-        start = t["start_date"].strftime("%a %d %b") if t["start_date"] else "—"
+        due = t["due_date"].strftime("%a %d %b") if t["due_date"] else "-"
+        start = t["start_date"].strftime("%a %d %b") if t["start_date"] else "-"
         status = STATUS_LABELS.get(t["status"], t["status"])
         comments = t.get("comments", [])
         n_comments = len(comments)
@@ -895,7 +895,7 @@ DASHBOARD_TEMPLATE = """<!DOCTYPE html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OnTrack \u2014 my tasks</title>
+<title>OnTrack - my tasks</title>
 <link rel="manifest" href="data:application/manifest+json,%7B%22name%22%3A%20%22My%20OnTrack%22%2C%20%22short_name%22%3A%20%22OnTrack%22%2C%20%22start_url%22%3A%20%22.%22%2C%20%22display%22%3A%20%22standalone%22%2C%20%22background_color%22%3A%20%22%23f6f7f9%22%2C%20%22theme_color%22%3A%20%22%232f6df6%22%2C%20%22icons%22%3A%20%5B%7B%22src%22%3A%20%22data%3Aimage/svg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxOTIgMTkyIj4KPHJlY3Qgd2lkdGg9IjE5MiIgaGVpZ2h0PSIxOTIiIHJ4PSI0MCIgZmlsbD0iIzJmNmRmNiIvPgo8cGF0aCBkPSJNNTIgMTAwbDI4IDI4IDYwLTYwIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iMTYiCiAgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBmaWxsPSJub25lIi8%2BCjwvc3ZnPg%3D%3D%22%2C%20%22sizes%22%3A%20%22192x192%22%2C%20%22type%22%3A%20%22image/svg%2Bxml%22%7D%2C%20%7B%22src%22%3A%20%22data%3Aimage/svg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxOTIgMTkyIj4KPHJlY3Qgd2lkdGg9IjE5MiIgaGVpZ2h0PSIxOTIiIHJ4PSI0MCIgZmlsbD0iIzJmNmRmNiIvPgo8cGF0aCBkPSJNNTIgMTAwbDI4IDI4IDYwLTYwIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iMTYiCiAgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBmaWxsPSJub25lIi8%2BCjwvc3ZnPg%3D%3D%22%2C%20%22sizes%22%3A%20%22512x512%22%2C%20%22type%22%3A%20%22image/svg%2Bxml%22%7D%5D%7D">
 <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxOTIgMTkyIj4KPHJlY3Qgd2lkdGg9IjE5MiIgaGVpZ2h0PSIxOTIiIHJ4PSI0MCIgZmlsbD0iIzJmNmRmNiIvPgo8cGF0aCBkPSJNNTIgMTAwbDI4IDI4IDYwLTYwIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iMTYiCiAgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBmaWxsPSJub25lIi8+Cjwvc3ZnPg==">
 <link rel="apple-touch-icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxOTIgMTkyIj4KPHJlY3Qgd2lkdGg9IjE5MiIgaGVpZ2h0PSIxOTIiIHJ4PSI0MCIgZmlsbD0iIzJmNmRmNiIvPgo8cGF0aCBkPSJNNTIgMTAwbDI4IDI4IDYwLTYwIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iMTYiCiAgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBmaWxsPSJub25lIi8+Cjwvc3ZnPg==">
@@ -1118,7 +1118,7 @@ DASHBOARD_TEMPLATE = """<!DOCTYPE html>
   }}
   function badgeHtml(b, due) {{
     if (b === 'done' || b === 'review') return '<span class="days none">\u2713</span>';
-    if (!due) return '<span class="days none">\u2014</span>';
+    if (!due) return '<span class="days none">-</span>';
     var n = dayDiff(due, todayStr);
     if (n < 0) return '<span class="days over">' + (-n) + 'd late</span>';
     if (n === 0) return '<span class="days today">today</span>';
@@ -1283,7 +1283,7 @@ def send_auth_alert(cfg, detail):
     if state.get("last_alert_date") == today_iso:
         return False
     prefix = cfg.get("email", "subject_prefix", fallback="OnTrack")
-    subject = prefix + " \u26a0\ufe0f can't reach your account \u2014 refresh token"
+    subject = prefix + " \u26a0\ufe0f can't reach your account - refresh token"
     steps = ('1. Log in to https://ontrack.deakin.edu.au in your browser.\n'
              '2. Click your "Update OnTrack Token" bookmark, then click on any '
              'unit or task in OnTrack to trigger it.\n'
@@ -1409,7 +1409,7 @@ def cmd_test(cfg):
     if days is not None:
         print("Token is a JWT and looks valid for about %d more day(s)." % days)
     else:
-        print("Token expiry isn't readable (not a JWT) \u2014 you'll rely on the "
+        print("Token expiry isn't readable (not a JWT) - you'll rely on the "
               "auto alert email + stale-dashboard banner if it lapses.")
 
 
@@ -1632,7 +1632,7 @@ def cmd_remind(cfg, units=None, tasks=None):
     text, html = render_precise_reminder_email(due_pings, feedback_pings)
     prefix = cfg.get("email", "subject_prefix", fallback="OnTrack")
     n = len(due_pings) + len(feedback_pings)
-    subject = prefix + " \u2014 %d update(s)" % n
+    subject = prefix + " - %d update(s)" % n
     send_email(cfg, subject, html, text)
     save_remote_state(cfg, state)
     print("Reminder emailed: %d due-date ping(s), %d feedback ping(s)."
@@ -1670,7 +1670,7 @@ def main():
             alert_enabled = cfg.getboolean("reminders", "send_auth_alert_email", fallback=False)
             if alert_enabled and cmd in ("dashboard", "remind", "all", "test"):
                 alerted = send_auth_alert(cfg, "Auth failed with HTTP %d." % e.code)
-            msg = "\nAuth failed (%d) \u2014 your token has likely expired." % e.code
+            msg = "\nAuth failed (%d) - your token has likely expired." % e.code
             msg += ("\nAn alert email was sent to you." if alerted else
                     "\n(No alert email sent - check the dashboard's stale banner instead, "
                     "or set send_auth_alert_email=true in config.ini to re-enable this.)")
